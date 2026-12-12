@@ -1,0 +1,64 @@
+name: Salesforce CI/CD
+
+on:
+  pull_request:
+    branches:
+      - main
+
+  push:
+    branches:
+      - main
+
+jobs:
+  salesforce-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Salesforce CLI
+        run: npm install --global @salesforce/cli
+
+      - name: Install Code Analyzer
+        run: sf plugins install code-analyzer
+
+      - name: Authenticate Salesforce QA
+        env:
+          SF_AUTH_URL: ${{ secrets.SF_AUTH_URL }}
+        run: |
+          printf '%s' "$SF_AUTH_URL" > SF_AUTH_URL.txt
+
+          sf org login sfdx-url \
+            --sfdx-url-file SF_AUTH_URL.txt \
+            --alias sf-qa
+
+          rm -f SF_AUTH_URL.txt
+
+      - name: Static Code Analysis
+        run: |
+          sf code-analyzer run \
+            --workspace force-app
+
+      - name: Validate deployment for Pull Request
+        if: github.event_name == 'pull_request'
+        run: |
+          sf project deploy validate \
+            --source-dir force-app \
+            --target-org sf-qa \
+            --test-level RunLocalTests \
+            --wait 30
+
+      - name: Deploy to QA after merge
+        if: github.event_name == 'push'
+        run: |
+          sf project deploy start \
+            --source-dir force-app \
+            --target-org sf-qa \
+            --test-level RunLocalTests \
+            --wait 30
